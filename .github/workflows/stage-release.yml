@@ -1,0 +1,70 @@
+name: Stage PrusaSlicer ARM release
+
+on:
+  workflow_run:
+    workflows: [Build PrusaSlicer AppImage for ARM using native runners]
+    types: [completed]
+
+jobs:
+  stage-release:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download the successful build's AppImage
+        uses: actions/download-artifact@v8
+        with:
+          # Older build workflows on other branches used an empty suffix.
+          pattern: PrusaSlicer-ARM-AppImage-?(${{ github.event.workflow_run.run_attempt }})
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: assets
+
+      - name: Stage draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: build-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          BUILD_SHA: ${{ github.event.workflow_run.head_sha }}
+          BUILD_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          images=(assets/*.AppImage)
+          for image in "${images[@]}"; do
+            [[ -f "$image" && ! -L "$image" && "${image##*/}" =~ ^[a-zA-Z0-9._-]+\.AppImage$ ]] || {
+              echo "Expected a regular AppImage file in the build artifact" >&2
+              exit 1
+            }
+          done
+          (cd assets && sha256sum -- *.AppImage) > SHA256SUMS
+
+          filename=${images[0]##*/}
+          version=${filename#PrusaSlicer-}
+          # Strip the architecture and packaging suffix, preserving versions like 3.0.0-alpha15.
+          version=${version%-*-full.AppImage}
+          version=${version#version_}
+          cat > release-notes.md <<EOF
+          This ARM AppImage packages [PrusaSlicer ${version}](https://github.com/prusa3d/PrusaSlicer/releases/tag/version_${version}).
+
+          ### How do I run the AppImage?
+
+          Download \`${filename}\` and \`SHA256SUMS\` into the same directory. Open a terminal there to verify the download and launch PrusaSlicer.
+
+          ~~~sh
+          sha256sum --check --ignore-missing SHA256SUMS &&
+          chmod +x ${filename} &&
+          ./${filename}
+          ~~~
+
+          [View the build on GitHub Actions](${BUILD_URL}).
+          EOF
+
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            [[ "$draft" == true ]] || { echo "Release $TAG is already published" >&2; exit 1; }
+          else
+            gh release create "$TAG" --draft --target "$BUILD_SHA" \
+              --title "PrusaSlicer-${version} ARM AppImage" --notes-file release-notes.md
+          fi
+          gh release upload "$TAG" "${images[@]}" SHA256SUMS --clobber
