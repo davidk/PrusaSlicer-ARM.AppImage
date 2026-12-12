@@ -13,6 +13,8 @@ on:
 
 jobs:
   build:
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04-arm
     container:
       image: dtcooper/raspberrypi-os:latest
@@ -45,5 +47,6 @@ jobs:
       - name: Upload AppImage as a downloadable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PrusaSlicer-ARM-AppImage-${{ env.LATEST_VERSION }}
+          name: PrusaSlicer-ARM-AppImage-${{ github.run_attempt }}
           path: ./*.AppImage
+          if-no-files-found: error
