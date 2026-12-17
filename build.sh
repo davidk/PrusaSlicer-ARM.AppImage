@@ -412,6 +412,48 @@ else
   mark_step_completed "system_dependencies"
 fi
 
+# PrusaSlicer 3.x dependencies (e.g. sol2 3.5.0) need CMake 3.26 or newer, but Debian/Raspberry Pi OS
+# bookworm ships 3.25. Install Kitware's release build into /opt and link it into /usr/local/bin.
+CMAKE_MIN_VERSION="3.26.0"
+CMAKE_BUNDLED_VERSION="3.31.12"
+declare -A CMAKE_SHA256=(
+  [aarch64]="83f8fd91d2038a56556e1400390fcfe42f79602940c494f6c6f1cdae7f9e7f40"
+  [x86_64]="0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c"
+)
+CURRENT_CMAKE_VERSION="$(cmake --version 2>/dev/null | awk 'NR==1 {print $3}')"
+if [[ "$(printf '%s\n%s\n' "${CMAKE_MIN_VERSION}" "${CURRENT_CMAKE_VERSION:-0}" | sort -V | head -n1)" == "${CMAKE_MIN_VERSION}" ]]; then
+  echo "✓ CMake ${CURRENT_CMAKE_VERSION} is new enough (skipping CMake install)"
+elif [[ -z "${CMAKE_SHA256[${APPIMAGE_ARCH}]:-}" ]]; then
+  echo "Warning: CMake ${CURRENT_CMAKE_VERSION} is older than ${CMAKE_MIN_VERSION} and no release build exists for ${APPIMAGE_ARCH}."
+  echo "PrusaSlicer 3.x dependencies may fail to configure."
+else
+  prompt_user "CMake ${CURRENT_CMAKE_VERSION} is older than ${CMAKE_MIN_VERSION}. Install CMake ${CMAKE_BUNDLED_VERSION} to /opt?" REPLY
+
+  if ! user_replied_yes "${REPLY}"; then
+    echo "Ok. Exiting here."
+    exit 1
+  fi
+
+  CMAKE_TARBALL="cmake-${CMAKE_BUNDLED_VERSION}-linux-${APPIMAGE_ARCH}.tar.gz"
+  CMAKE_URL="https://github.com/Kitware/CMake/releases/download/v${CMAKE_BUNDLED_VERSION}/${CMAKE_TARBALL}"
+  CMAKE_TMP="$(mktemp -d)"
+  if ! wget -q "${CMAKE_URL}" -O "${CMAKE_TMP}/${CMAKE_TARBALL}"; then
+    echo "ERROR: Unable to download ${CMAKE_URL}"
+    exit 1
+  fi
+  if ! echo "${CMAKE_SHA256[${APPIMAGE_ARCH}]}  ${CMAKE_TMP}/${CMAKE_TARBALL}" | sha256sum -c -; then
+    echo "ERROR: Checksum mismatch for ${CMAKE_TARBALL}"
+    exit 1
+  fi
+  sudo tar -xzf "${CMAKE_TMP}/${CMAKE_TARBALL}" -C /opt
+  rm -rf "${CMAKE_TMP}"
+  for tool in cmake ctest cpack; do
+    sudo ln -sf "/opt/cmake-${CMAKE_BUNDLED_VERSION}-linux-${APPIMAGE_ARCH}/bin/${tool}" "/usr/local/bin/${tool}"
+  done
+  hash -r
+  echo "Using $(cmake --version | head -n1)"
+fi
+
 echo
 echo "System dependencies installed. Proceeding with installation of Appimage utilities .."
 echo
