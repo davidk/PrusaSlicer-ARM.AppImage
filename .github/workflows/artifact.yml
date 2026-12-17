@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_version:
-        description: 'PrusaSlicer tag or commit to build (blank = latest release from the GitHub API)'
+        description: 'PrusaSlicer tag or commit to build (blank = version_3.0.0-beta1)'
         required: false
         default: ''
   push:
@@ -49,7 +49,7 @@ jobs:
           export LANG=C.UTF-8 && \
           time sudo BUILD_VERSION="${BUILD_VERSION}" ./build.sh automated
         env:
-          BUILD_VERSION: ${{ inputs.build_version || '' }}
+          BUILD_VERSION: ${{ inputs.build_version || 'version_3.0.0-beta1' }}
 
       - name: Upload AppImage as a downloadable artifact
         uses: actions/upload-artifact@v4
