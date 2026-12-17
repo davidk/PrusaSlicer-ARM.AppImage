@@ -661,10 +661,15 @@ else
     -DCMAKE_INSTALL_PREFIX=/usr
     -DCMAKE_PREFIX_PATH="${PWD}/../deps/build/destdir/usr/local"
     -DSLIC3R_GTK=3
-    -DSLIC3R_OPENGL_ES=1
     -DSLIC3R_PCH=OFF
     -DSLIC3R_STATIC=ON
   )
+  # PrusaSlicer 3.0 (src/slic3r-render) always asks for a desktop OpenGL core
+  # context on Linux; its OpenGL ES mode is meant for the web build and panics
+  # on the first paint. Keep OpenGL ES only for the 2.x code base.
+  if [[ ! -d ../src/slic3r-render ]]; then
+    CMAKE_ARGS+=(-DSLIC3R_OPENGL_ES=1)
+  fi
   if hash ccache >/dev/null 2>&1; then
     CMAKE_ARGS+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
   fi
