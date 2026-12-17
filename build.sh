@@ -24,7 +24,8 @@ LATEST_RELEASE="https://api.github.com/repos/prusa3d/PrusaSlicer/releases"
 DEPS_REQUIRED=(build-essential cmake desktop-file-utils fakeroot fuse git libboost-nowide-dev libgdk-pixbuf2.0-dev \
   libgl1-mesa-dev libglu1-mesa-dev libgtk-3-dev libhidapi-dev m4 ninja-build patchelf python3-dev python3-pip python3-setuptools \
   screen squashfs-tools strace sudo wget zstd zsync libwebkit2gtk-4.1-dev libwxgtk-media3.2-dev xvfb file binutils \
-  patchelf findutils grep sed coreutils strace rsync libibus-1.0-5 texinfo autoconf libtool curl jq ccache)
+  patchelf findutils grep sed coreutils strace rsync libibus-1.0-5 texinfo autoconf libtool curl jq ccache \
+  libdbus-1-dev libegl-dev libwayland-dev)
 
 # Function to prompt user for yes/no input
 prompt_user() {
@@ -692,10 +693,28 @@ else
           etc/                     \
           usr/resources//
 
+  # PrusaSlicer 3.x installs a single slic3r-app-launcher binary (the G-code viewer is
+  # started with --gcodeviewer) and no longer installs the desktop file or PrusaSlicer.png.
+  # Recreate the 2.x layout so the packaging below works for both.
+  PS_BINARIES=("${INSTALL_PREFIX}/bin/prusa-slicer")
+  if [[ ! -e "${INSTALL_PREFIX}/bin/prusa-slicer" && -e "${INSTALL_PREFIX}/bin/slic3r-app-launcher" ]]; then
+    cp -a "${INSTALL_PREFIX}/bin/slic3r-app-launcher" "${INSTALL_PREFIX}/bin/prusa-slicer"
+  fi
+  if [[ -e "${INSTALL_PREFIX}/bin/prusa-gcodeviewer" ]]; then
+    PS_BINARIES=("${INSTALL_PREFIX}/bin/prusa-gcodeviewer" "${PS_BINARIES[@]}")
+  fi
+  if [[ ! -e "${DESKTOP}" ]]; then
+    mkdir -p "$(dirname "${DESKTOP}")"
+    cp ../../src/platform/unix/PrusaSlicer.desktop "${DESKTOP}"
+  fi
+  if [[ ! -e "${ICON}" ]]; then
+    cp "${INSTALL_PREFIX}/resources/icons/PrusaSlicer_128px.png" "${ICON}"
+  fi
+
   # Move assets for portability
   cp -av ${INSTALL_PREFIX}/resources/*                              ./usr/resources/
-  cp ${INSTALL_PREFIX}/resources/applications/PrusaSlicer.desktop   ./
-  cp ${INSTALL_PREFIX}/resources/icons/PrusaSlicer.png              ./
+  cp "${DESKTOP}"                                                   ./
+  cp "${ICON}"                                                      ./
 
   ln -fs ./usr/share                                   ./share
   ln -fs ./usr/resources                               ./resources
@@ -703,8 +722,7 @@ else
 
   run_with_progress "Bundling libraries and dependencies..." \
     xvfb-run -a -- /usr/local/bin/lib4bin -p -v -e -s -k  \
-          ${INSTALL_PREFIX}/bin/prusa-gcodeviewer       \
-          ${INSTALL_PREFIX}/bin/prusa-slicer            \
+          "${PS_BINARIES[@]}"                           \
           /usr/lib/"${ARCH}"-linux-gnu/webkit2gtk-4.1/* \
           /usr/lib/"${ARCH}"-linux-gnu/libnss*          \
           /usr/lib/"${ARCH}"-linux-gnu/gio/*            \

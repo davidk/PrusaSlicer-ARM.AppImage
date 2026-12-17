@@ -2,6 +2,11 @@ name: Build PrusaSlicer AppImage for ARM using native runners
 
 on:
   workflow_dispatch:
+    inputs:
+      build_version:
+        description: 'PrusaSlicer tag or commit to build (blank = latest release from the GitHub API)'
+        required: false
+        default: ''
   push:
     branches:
       - main
@@ -42,7 +47,9 @@ jobs:
       - name: Build AppImage
         run: |
           export LANG=C.UTF-8 && \
-          time sudo ./build.sh automated
+          time sudo BUILD_VERSION="${BUILD_VERSION}" ./build.sh automated
+        env:
+          BUILD_VERSION: ${{ inputs.build_version || '' }}
 
       - name: Upload AppImage as a downloadable artifact
         uses: actions/upload-artifact@v4
