@@ -24,7 +24,8 @@ LATEST_RELEASE="https://api.github.com/repos/prusa3d/PrusaSlicer/releases"
 DEPS_REQUIRED=(build-essential cmake desktop-file-utils fakeroot fuse git libboost-nowide-dev libgdk-pixbuf2.0-dev \
   libgl1-mesa-dev libglu1-mesa-dev libgtk-3-dev libhidapi-dev m4 ninja-build patchelf python3-dev python3-pip python3-setuptools \
   screen squashfs-tools strace sudo wget zstd zsync libwebkit2gtk-4.1-dev libwxgtk-media3.2-dev xvfb file binutils \
-  patchelf findutils grep sed coreutils strace rsync libibus-1.0-5 texinfo autoconf libtool curl jq ccache)
+  patchelf findutils grep sed coreutils strace rsync libibus-1.0-5 texinfo autoconf libtool curl jq ccache \
+  libdbus-1-dev libegl-dev libwayland-dev)
 
 # Function to prompt user for yes/no input
 prompt_user() {
@@ -411,6 +412,48 @@ else
   mark_step_completed "system_dependencies"
 fi
 
+# PrusaSlicer 3.x dependencies (e.g. sol2 3.5.0) need CMake 3.26 or newer, but Debian/Raspberry Pi OS
+# bookworm ships 3.25. Install Kitware's release build into /opt and link it into /usr/local/bin.
+CMAKE_MIN_VERSION="3.26.0"
+CMAKE_BUNDLED_VERSION="3.31.12"
+declare -A CMAKE_SHA256=(
+  [aarch64]="83f8fd91d2038a56556e1400390fcfe42f79602940c494f6c6f1cdae7f9e7f40"
+  [x86_64]="0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c"
+)
+CURRENT_CMAKE_VERSION="$(cmake --version 2>/dev/null | awk 'NR==1 {print $3}')"
+if [[ "$(printf '%s\n%s\n' "${CMAKE_MIN_VERSION}" "${CURRENT_CMAKE_VERSION:-0}" | sort -V | head -n1)" == "${CMAKE_MIN_VERSION}" ]]; then
+  echo "✓ CMake ${CURRENT_CMAKE_VERSION} is new enough (skipping CMake install)"
+elif [[ -z "${CMAKE_SHA256[${APPIMAGE_ARCH}]:-}" ]]; then
+  echo "Warning: CMake ${CURRENT_CMAKE_VERSION} is older than ${CMAKE_MIN_VERSION} and no release build exists for ${APPIMAGE_ARCH}."
+  echo "PrusaSlicer 3.x dependencies may fail to configure."
+else
+  prompt_user "CMake ${CURRENT_CMAKE_VERSION} is older than ${CMAKE_MIN_VERSION}. Install CMake ${CMAKE_BUNDLED_VERSION} to /opt?" REPLY
+
+  if ! user_replied_yes "${REPLY}"; then
+    echo "Ok. Exiting here."
+    exit 1
+  fi
+
+  CMAKE_TARBALL="cmake-${CMAKE_BUNDLED_VERSION}-linux-${APPIMAGE_ARCH}.tar.gz"
+  CMAKE_URL="https://github.com/Kitware/CMake/releases/download/v${CMAKE_BUNDLED_VERSION}/${CMAKE_TARBALL}"
+  CMAKE_TMP="$(mktemp -d)"
+  if ! wget -q "${CMAKE_URL}" -O "${CMAKE_TMP}/${CMAKE_TARBALL}"; then
+    echo "ERROR: Unable to download ${CMAKE_URL}"
+    exit 1
+  fi
+  if ! echo "${CMAKE_SHA256[${APPIMAGE_ARCH}]}  ${CMAKE_TMP}/${CMAKE_TARBALL}" | sha256sum -c -; then
+    echo "ERROR: Checksum mismatch for ${CMAKE_TARBALL}"
+    exit 1
+  fi
+  sudo tar -xzf "${CMAKE_TMP}/${CMAKE_TARBALL}" -C /opt
+  rm -rf "${CMAKE_TMP}"
+  for tool in cmake ctest cpack; do
+    sudo ln -sf "/opt/cmake-${CMAKE_BUNDLED_VERSION}-linux-${APPIMAGE_ARCH}/bin/${tool}" "/usr/local/bin/${tool}"
+  done
+  hash -r
+  echo "Using $(cmake --version | head -n1)"
+fi
+
 echo
 echo "System dependencies installed. Proceeding with installation of Appimage utilities .."
 echo
@@ -618,10 +661,15 @@ else
     -DCMAKE_INSTALL_PREFIX=/usr
     -DCMAKE_PREFIX_PATH="${PWD}/../deps/build/destdir/usr/local"
     -DSLIC3R_GTK=3
-    -DSLIC3R_OPENGL_ES=1
     -DSLIC3R_PCH=OFF
     -DSLIC3R_STATIC=ON
   )
+  # PrusaSlicer 3.0 (src/slic3r-render) always asks for a desktop OpenGL core
+  # context on Linux; its OpenGL ES mode is meant for the web build and panics
+  # on the first paint. Keep OpenGL ES only for the 2.x code base.
+  if [[ ! -d ../src/slic3r-render ]]; then
+    CMAKE_ARGS+=(-DSLIC3R_OPENGL_ES=1)
+  fi
   if hash ccache >/dev/null 2>&1; then
     CMAKE_ARGS+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
   fi
@@ -692,10 +740,28 @@ else
           etc/                     \
           usr/resources//
 
+  # PrusaSlicer 3.x installs a single slic3r-app-launcher binary (the G-code viewer is
+  # started with --gcodeviewer) and no longer installs the desktop file or PrusaSlicer.png.
+  # Recreate the 2.x layout so the packaging below works for both.
+  PS_BINARIES=("${INSTALL_PREFIX}/bin/prusa-slicer")
+  if [[ ! -e "${INSTALL_PREFIX}/bin/prusa-slicer" && -e "${INSTALL_PREFIX}/bin/slic3r-app-launcher" ]]; then
+    cp -a "${INSTALL_PREFIX}/bin/slic3r-app-launcher" "${INSTALL_PREFIX}/bin/prusa-slicer"
+  fi
+  if [[ -e "${INSTALL_PREFIX}/bin/prusa-gcodeviewer" ]]; then
+    PS_BINARIES=("${INSTALL_PREFIX}/bin/prusa-gcodeviewer" "${PS_BINARIES[@]}")
+  fi
+  if [[ ! -e "${DESKTOP}" ]]; then
+    mkdir -p "$(dirname "${DESKTOP}")"
+    cp ../../src/platform/unix/PrusaSlicer.desktop "${DESKTOP}"
+  fi
+  if [[ ! -e "${ICON}" ]]; then
+    cp "${INSTALL_PREFIX}/resources/icons/PrusaSlicer_128px.png" "${ICON}"
+  fi
+
   # Move assets for portability
   cp -av ${INSTALL_PREFIX}/resources/*                              ./usr/resources/
-  cp ${INSTALL_PREFIX}/resources/applications/PrusaSlicer.desktop   ./
-  cp ${INSTALL_PREFIX}/resources/icons/PrusaSlicer.png              ./
+  cp "${DESKTOP}"                                                   ./
+  cp "${ICON}"                                                      ./
 
   ln -fs ./usr/share                                   ./share
   ln -fs ./usr/resources                               ./resources
@@ -703,8 +769,7 @@ else
 
   run_with_progress "Bundling libraries and dependencies..." \
     xvfb-run -a -- /usr/local/bin/lib4bin -p -v -e -s -k  \
-          ${INSTALL_PREFIX}/bin/prusa-gcodeviewer       \
-          ${INSTALL_PREFIX}/bin/prusa-slicer            \
+          "${PS_BINARIES[@]}"                           \
           /usr/lib/"${ARCH}"-linux-gnu/webkit2gtk-4.1/* \
           /usr/lib/"${ARCH}"-linux-gnu/libnss*          \
           /usr/lib/"${ARCH}"-linux-gnu/gio/*            \

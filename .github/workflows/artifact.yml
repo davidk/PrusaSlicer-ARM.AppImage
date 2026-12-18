@@ -2,6 +2,11 @@ name: Build PrusaSlicer AppImage for ARM using native runners
 
 on:
   workflow_dispatch:
+    inputs:
+      build_version:
+        description: 'PrusaSlicer tag or commit to build (blank = version_3.0.0-beta1)'
+        required: false
+        default: ''
   push:
     branches:
       - main
@@ -42,11 +47,30 @@ jobs:
       - name: Build AppImage
         run: |
           export LANG=C.UTF-8 && \
-          time sudo ./build.sh automated
+          time sudo BUILD_VERSION="${BUILD_VERSION}" ./build.sh automated
+        env:
+          BUILD_VERSION: ${{ inputs.build_version || 'version_3.0.0-beta1' }}
+
+      - name: Name the artifact after the AppImage
+        id: artifact
+        shell: bash
+        run: |
+          shopt -s nullglob
+          images=(./*.AppImage)
+          if [[ ${#images[@]} -ne 1 ]]; then
+            echo "Expected exactly one AppImage, found ${#images[@]}" >&2
+            exit 1
+          fi
+          # e.g. PrusaSlicer-3.0.0-beta1-aarch64-full; re-runs get an attempt suffix
+          name="$(basename "${images[0]}" .AppImage)"
+          if [[ "${GITHUB_RUN_ATTEMPT}" != 1 ]]; then
+            name="${name}-attempt-${GITHUB_RUN_ATTEMPT}"
+          fi
+          echo "name=${name}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload AppImage as a downloadable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PrusaSlicer-ARM-AppImage-${{ github.run_attempt }}
+          name: ${{ steps.artifact.outputs.name }}
           path: ./*.AppImage
           if-no-files-found: error
