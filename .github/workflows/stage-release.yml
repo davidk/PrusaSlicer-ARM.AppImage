@@ -16,8 +16,10 @@ jobs:
       - name: Download the successful build's AppImage
         uses: actions/download-artifact@v8
         with:
-          # Older build workflows on other branches used an empty suffix.
-          pattern: PrusaSlicer-ARM-AppImage-?(${{ github.event.workflow_run.run_attempt }})
+          # Artifacts are named after the AppImage (PrusaSlicer-<version>-<arch>-full,
+          # plus -attempt-N on re-runs). Older builds used PrusaSlicer-ARM-AppImage-<attempt>,
+          # and older branches an empty suffix.
+          pattern: ${{ github.event.workflow_run.run_attempt == 1 && '{PrusaSlicer-*-full,PrusaSlicer-ARM-AppImage-?(1)}' || format('{{PrusaSlicer-*-full-attempt-{0},PrusaSlicer-ARM-AppImage-?({0})}}', github.event.workflow_run.run_attempt) }}
           merge-multiple: true
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
