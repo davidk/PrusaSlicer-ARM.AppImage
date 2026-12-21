@@ -411,6 +411,21 @@ else
   mark_step_completed "system_dependencies"
 fi
 
+# PrusaSlicer 3.0 dependencies (Sol2 3.5.0) require CMake 3.26 or newer, but Debian
+# bookworm ships 3.25. Install a newer CMake from bookworm-backports when needed.
+if ! printf '%s\n%s\n' "3.26.0" "$(cmake --version | awk 'NR==1{print $3}')" | sort -V -C; then
+  if [[ "$(. /etc/os-release && echo "${VERSION_CODENAME:-}")" == "bookworm" ]]; then
+    echo "deb http://deb.debian.org/debian bookworm-backports main" | sudo tee /etc/apt/sources.list.d/bookworm-backports.list > /dev/null
+    if ! run_with_progress "Installing CMake from bookworm-backports..." \
+        sh -c 'sudo apt-get update && sudo apt-get install -y -t bookworm-backports cmake cmake-data'; then
+      echo "Unable to install CMake from bookworm-backports. CMake 3.26 or newer is required."
+      exit 1
+    fi
+  else
+    echo "WARNING: CMake $(cmake --version | awk 'NR==1{print $3}') is older than 3.26, which PrusaSlicer 3.0 requires."
+  fi
+fi
+
 echo
 echo "System dependencies installed. Proceeding with installation of Appimage utilities .."
 echo
@@ -618,7 +633,6 @@ else
     -DCMAKE_INSTALL_PREFIX=/usr
     -DCMAKE_PREFIX_PATH="${PWD}/../deps/build/destdir/usr/local"
     -DSLIC3R_GTK=3
-    -DSLIC3R_OPENGL_ES=1
     -DSLIC3R_PCH=OFF
     -DSLIC3R_STATIC=ON
   )
@@ -678,6 +692,8 @@ else
   export INSTALL_PREFIX="${INSTALL_DIR}/usr"
   export DESKTOP="${INSTALL_PREFIX}/resources/applications/PrusaSlicer.desktop"
   export ICON="${INSTALL_PREFIX}/resources/icons/PrusaSlicer.png"
+  # PrusaSlicer 3.0 ships PrusaSlicer_128px.png instead of PrusaSlicer.png
+  [[ -f "${ICON}" ]] || ICON="${INSTALL_PREFIX}/resources/icons/PrusaSlicer_128px.png"
   export GITHUB_REPOSITORY="davidk/PrusaSlicer-ARM.AppImage"
 
   ARCH="$(uname -m)"
@@ -685,6 +701,37 @@ else
   UPINFO="gh-releases-zsync|$(echo ${GITHUB_REPOSITORY} | tr '/' '|')|continuous|*${ARCH}.AppImage.zsync"
   export UPINFO
   export APPIMAGE_EXTRACT_AND_RUN=1
+
+  # PrusaSlicer 3.0 installs a single slic3r-app-launcher binary (the G-code viewer is its
+  # --gcodeviewer option) and no .desktop files. Give it the 2.x layout the AppImage expects.
+  if [[ ! -e "${INSTALL_PREFIX}/bin/prusa-slicer" && -x "${INSTALL_PREFIX}/bin/slic3r-app-launcher" ]]; then
+    mv "${INSTALL_PREFIX}/bin/slic3r-app-launcher" "${INSTALL_PREFIX}/bin/prusa-slicer"
+  fi
+  if [[ ! -f "${DESKTOP}" ]]; then
+    mkdir -p "$(dirname "${DESKTOP}")"
+    cat > "${DESKTOP}" <<'EOF'
+[Desktop Entry]
+Name=PrusaSlicer
+GenericName=3D Printing Software
+Icon=PrusaSlicer
+Exec=prusa-slicer %F
+Terminal=false
+Type=Application
+MimeType=model/stl;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;application/x-amf;
+Categories=Graphics;3DGraphics;Engineering;
+Keywords=3D;Printing;Slicer;slice;3D;printer;convert;gcode;stl;obj;amf;SLA
+StartupNotify=false
+StartupWMClass=com.prusa3d.PrusaSlicer
+EOF
+  fi
+
+  # Bundle the G-code viewer binary only for versions that install one (2.x)
+  APP_BINARIES=()
+  for app_binary in prusa-gcodeviewer prusa-slicer; do
+    if [[ -e "${INSTALL_PREFIX}/bin/${app_binary}" ]]; then
+      APP_BINARIES+=("${INSTALL_PREFIX}/bin/${app_binary}")
+    fi
+  done
 
   mkdir -p AppDir && cd AppDir || exit
   mkdir -p shared/lib/             \
@@ -695,7 +742,7 @@ else
   # Move assets for portability
   cp -av ${INSTALL_PREFIX}/resources/*                              ./usr/resources/
   cp ${INSTALL_PREFIX}/resources/applications/PrusaSlicer.desktop   ./
-  cp ${INSTALL_PREFIX}/resources/icons/PrusaSlicer.png              ./
+  cp "${ICON}"                                                      ./PrusaSlicer.png
 
   ln -fs ./usr/share                                   ./share
   ln -fs ./usr/resources                               ./resources
@@ -703,8 +750,7 @@ else
 
   run_with_progress "Bundling libraries and dependencies..." \
     xvfb-run -a -- /usr/local/bin/lib4bin -p -v -e -s -k  \
-          ${INSTALL_PREFIX}/bin/prusa-gcodeviewer       \
-          ${INSTALL_PREFIX}/bin/prusa-slicer            \
+          "${APP_BINARIES[@]}"                          \
           /usr/lib/"${ARCH}"-linux-gnu/webkit2gtk-4.1/* \
           /usr/lib/"${ARCH}"-linux-gnu/libnss*          \
           /usr/lib/"${ARCH}"-linux-gnu/gio/*            \

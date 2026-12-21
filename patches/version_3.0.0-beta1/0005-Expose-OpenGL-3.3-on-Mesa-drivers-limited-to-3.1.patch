@@ -1,0 +1,40 @@
+From d683c6a844fb143c235b46370889b094251ab416 Mon Sep 17 00:00:00 2001
+From: davidk <kdavid@gmail.com>
+Date: Sun, 20 Dec 2026 21:13:24 +0000
+Subject: [PATCH] Expose OpenGL 3.3 on Mesa drivers limited to 3.1
+
+The shaders in resources/shaders/140 declare GLSL 1.50 and 3.30 and
+dashed_thick_lines and gouraud_light_wireframe use geometry shaders,
+but the GL context requests only OpenGL 3.1. Mesa drivers that stop at
+3.1, such as V3D on the Raspberry Pi 4, reject these shaders and the
+app then segfaults in CommandBuffer::bind_material() on a null shader.
+
+Set MESA_GL_VERSION_OVERRIDE=3.3 and MESA_GLSL_VERSION_OVERRIDE=330
+before wx creates any GL context, without replacing values the user
+has already set.
+---
+ .../src/Slic3r/App/Desktop/DesktopApp.cpp                 | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/slic3r-app-desktop/src/Slic3r/App/Desktop/DesktopApp.cpp b/src/slic3r-app-desktop/src/Slic3r/App/Desktop/DesktopApp.cpp
+index 7d14824..025d8c1 100644
+--- a/src/slic3r-app-desktop/src/Slic3r/App/Desktop/DesktopApp.cpp
++++ b/src/slic3r-app-desktop/src/Slic3r/App/Desktop/DesktopApp.cpp
+@@ -215,6 +215,14 @@ int run(const Slic3r::App::InitParams& init_params, AppServices& app_services)
+     ::setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", /* replace */ false);
+ 
+     ::setenv("wx_opengl_egl", "0", /* replace */ false);
++
++    // The shaders in resources/shaders/140 declare GLSL 1.50 and 3.30 and two of them use
++    // geometry shaders, while the context only asks for OpenGL 3.1. Mesa drivers that stop
++    // at 3.1 (e.g. V3D on the Raspberry Pi 4) then fail to compile them and the renderer
++    // dereferences the missing shaders. Ask Mesa to expose OpenGL 3.3 / GLSL 3.30, unless
++    // the user already chose a value. Must run before any OpenGL context is created.
++    ::setenv("MESA_GL_VERSION_OVERRIDE", "3.3", /* replace */ false);
++    ::setenv("MESA_GLSL_VERSION_OVERRIDE", "330", /* replace */ false);
+     ::g_set_prgname("com.prusa3d.PrusaSlicer");
+ 
+     if (app_services.app_config_interactor().get<Theme::Style>("theme") == Theme::Style::Light) {
+-- 
+2.39.5
+
